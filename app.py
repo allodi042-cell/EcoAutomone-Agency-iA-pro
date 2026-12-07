@@ -34,6 +34,34 @@ CRON_INTERVAL_HOURS = int(os.getenv("CRON_INTERVAL_HOURS", "6"))
 
 groq_client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
 
+# --- BLOC SOCIAL 1 : Configuration des 3 comptes ---
+SOCIAL_ACCOUNTS = {
+    "facebook": {
+        "handle": "Facebook EcoAutomone",
+        "url": os.getenv(
+            "SOCIAL_FACEBOOK_URL",
+            "https://www.facebook.com/share/1EJKxkoSN5/",
+        ).strip(),
+        "format": "Publication claire et engageante avec appel à l'action",
+    },
+    "tiktok": {
+        "handle": "@ecoautomoneagencyiapro",
+        "url": os.getenv(
+            "SOCIAL_TIKTOK_URL",
+            "https://www.tiktok.com/@ecoautomoneagencyiapro",
+        ).strip(),
+        "format": "Script vidéo court (accroche 0-3s, démonstration simple, CTA)",
+    },
+    "instagram": {
+        "handle": "@ecoautomoneagencyia",
+        "url": os.getenv(
+            "SOCIAL_INSTAGRAM_URL",
+            "https://www.instagram.com/ecoautomoneagencyia?knvt=MTlkM2g1Ynk4MXI4YQ=",
+        ).strip(),
+        "format": "Carrousel ou Reel concis + légende structurée",
+    },
+}
+
 POLE_CONFIG = {
     "CASHFLOW_RAPIDE": {
         "sheet": "CASHFLOW_16_AGENTS",
@@ -169,6 +197,66 @@ def notify_telegram(msg: str) -> None:
             pass
 
 
+@app.route("/", methods=["GET"])
+def index_ui():
+    return """<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EcoAutomone Agency IA — Paiement 1 Clic</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .box { max-width: 460px; margin: 24px auto; background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 22px; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { color: #cbd5e1; font-size: 14px; line-height: 1.5; }
+    .amounts { display: flex; gap: 10px; margin: 14px 0; }
+    .amt-btn { flex: 1; padding: 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-weight: bold; cursor: pointer; }
+    .amt-btn.active { background: #2563eb; border-color: #3b82f6; }
+    .pay-btn { width: 100%; padding: 13px; margin-top: 10px; border: none; border-radius: 10px; font-size: 15px; font-weight: bold; cursor: pointer; }
+    .card-btn { background: #16a34a; color: #ffffff; }
+    .crypto-btn { background: #7c3aed; color: #ffffff; }
+    .status { margin-top: 16px; padding: 12px; border-radius: 8px; background: #0f172a; border: 1px solid #334155; font-size: 13px; color: #e2e8f0; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>EcoAutomone Agency IA</h1>
+    <p>Paiement en 1 clic — Carte bancaire (Stripe) &amp; portefeuilles crypto (Safe).</p>
+
+    <div class="amounts">
+      <button type="button" class="amt-btn active" id="btn-5" onclick="selectAmount(5)">Test 5 €</button>
+      <button type="button" class="amt-btn" id="btn-10" onclick="selectAmount(10)">Test 10 €</button>
+    </div>
+    <p>Montant choisi : <strong id="selected-amount">5 €</strong> (frais transparents affichés avant validation)</p>
+
+    <button type="button" class="pay-btn card-btn" onclick="triggerFlow('Carte (Stripe)')">
+      Payer en 1 clic par Carte (Stripe)
+    </button>
+    <button type="button" class="pay-btn crypto-btn" onclick="triggerFlow('Portefeuilles Crypto (Safe)')">
+      Payer en 1 clic Crypto (Tous portefeuilles / Safe)
+    </button>
+
+    <div class="status" id="ui-status">Interface active sur Render. Sélectionnez un montant et un mode de paiement.</div>
+  </div>
+
+  <script>
+    let currentEur = 5;
+    function selectAmount(val) {
+      currentEur = val;
+      document.getElementById("selected-amount").textContent = val + " €";
+      document.getElementById("btn-5").classList.toggle("active", val === 5);
+      document.getElementById("btn-10").classList.toggle("active", val === 10);
+    }
+    function triggerFlow(mode) {
+      document.getElementById("ui-status").textContent =
+        "Mode sélectionné : " + mode + " — Montant : " + currentEur + " €. Prêt pour le branchement Stripe / WalletConnect + Safe.";
+    }
+  </script>
+</body>
+</html>""", 200, {"Content-Type": "text/html; charset=utf-8"}
+
+
 @app.route("/health", methods=["GET"])
 def health():
     return jsonify({
@@ -177,6 +265,7 @@ def health():
         "groq_ready": bool(groq_client),
         "secret_ready": bool(ORCHESTRATOR_API_KEY or OWN_WEBHOOK_SECRET),
         "scheduler_active": HAS_APSCHEDULER,
+        "social_accounts": list(SOCIAL_ACCOUNTS.keys()),
         "min_margin_pct": MIN_MARGIN_PCT,
         "timestamp": datetime.utcnow().isoformat(),
     })
@@ -192,7 +281,11 @@ def run_isolated_pole(pole_name: str, payload: dict):
     cost_eur = payload.get("cout_eur", 15 if pole_name == "CASHFLOW_RAPIDE" else 55)
     discount_pct = payload.get("remise_pct", 15)
 
-    dedup_raw = f"{pole_name}:{need}:{price_eur}:{discount_pct}:{payload.get('batch_run', '')}"
+    # --- BLOC SOCIAL 2 : Détection du réseau cible ---
+    platform_key = (payload.get("platform") or payload.get("reseau") or "").strip().lower()
+    social_info = SOCIAL_ACCOUNTS.get(platform_key)
+
+    dedup_raw = f"{pole_name}:{platform_key}:{need}:{price_eur}:{discount_pct}:{payload.get('batch_run', '')}"
     dedup_key = hashlib.sha256(dedup_raw.encode("utf-8")).hexdigest()
     allowed, overload_msg = check_anti_overload(dedup_key)
     if not allowed:
@@ -201,6 +294,17 @@ def run_isolated_pole(pole_name: str, payload: dict):
         return entry
 
     promo_info = compute_profitable_promo(price_eur, cost_eur, discount_pct)
+
+    social_system_rule = ""
+    social_user_context = ""
+    if social_info:
+        social_system_rule = (
+            " Ajoute aussi la clé JSON 'post_social' (texte prêt à publier, clair et sans promesse de gain garanti)."
+        )
+        social_user_context = (
+            f" | Réseau cible : {platform_key} ({social_info['handle']} — {social_info['url']})"
+            f" | Format : {social_info['format']}"
+        )
 
     if groq_client:
         res = groq_client.chat.completions.create(
@@ -212,14 +316,14 @@ def run_isolated_pole(pole_name: str, payload: dict):
                         f"Tu opères EXCLUSIVEMENT sur '{pole_name}' (feuille cible : {cfg['sheet']}). "
                         f"{cfg['role']} Sélectionne au maximum {cfg['max_agents_per_run']} agents ciblés. "
                         "Réponds en JSON avec les clés : agents_selectionnes, offre_ou_action, "
-                        "strategie_active, securite_statut, livrable."
+                        f"strategie_active, securite_statut, livrable.{social_system_rule}"
                     ),
                 },
                 {
                     "role": "user",
                     "content": (
                         f"Besoin : {need} | Promo calculée : {json.dumps(promo_info, ensure_ascii=False)} "
-                        f"| Coffre Safe : {SAFE_BASE_WALLET}"
+                        f"| Coffre Safe : {SAFE_BASE_WALLET}{social_user_context}"
                     ),
                 },
             ],
@@ -235,6 +339,8 @@ def run_isolated_pole(pole_name: str, payload: dict):
             "securite_statut": "Verifie - Couloir isole & anti-surcharge actifs",
             "livrable": f"Livrable prêt pour {cfg['sheet']}",
         }
+        if social_info:
+            ai_data["post_social"] = f"Brouillon {platform_key} ({social_info['handle']}) : {need}"
 
     result = {
         "status": "ok",
@@ -246,19 +352,29 @@ def run_isolated_pole(pole_name: str, payload: dict):
     }
     result["pole"] = pole_name
     result["feuille_cible"] = cfg["sheet"]
+    if social_info:
+        result["reseau_cible"] = platform_key
+        result["compte_social"] = social_info["handle"]
 
     record_log({
         "status": "ok",
         "pole": pole_name,
         "feuille_cible": cfg["sheet"],
+        "reseau_cible": platform_key or None,
         "offre_ou_action": result.get("offre_ou_action"),
         "ts": datetime.utcnow().isoformat(),
     })
 
-    notify_telegram(
+    tg_msg = (
         f"[{pole_name} -> {cfg['sheet']}] Prix final: {promo_info['prix_final_eur']} EUR "
         f"(marge {promo_info['marge_estimee_pct']}%) | {result.get('offre_ou_action')}"
     )
+    if social_info:
+        post_raw = result.get("post_social", "")
+        post_txt = json.dumps(post_raw, ensure_ascii=False) if isinstance(post_raw, (dict, list)) else str(post_raw)
+        tg_msg += f"\n\n[{platform_key.upper()} - {social_info['handle']}]\n{post_txt[:1500]}"
+
+    notify_telegram(tg_msg)
     return result
 
 
@@ -307,6 +423,7 @@ def api_webhook_orchestrator():
         "endpoint": "/api/webhook/orchestrator",
         "batch_size": max(1, BATCH_SIZE),
         "poles_disponibles": POLE_ORDER,
+        "reseaux_disponibles": list(SOCIAL_ACCOUNTS.keys()),
     }), 202
 
 
@@ -342,4 +459,3 @@ if HAS_APSCHEDULER:
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", 8080)))
-
