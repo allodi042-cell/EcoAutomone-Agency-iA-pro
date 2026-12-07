@@ -53,6 +53,8 @@ DEDUP_COOLDOWN_SEC = int(os.getenv("DEDUP_COOLDOWN_SEC", "30"))
 BATCH_SIZE = int(os.getenv("ORCHESTRATOR_BATCH_SIZE", "4"))
 CRON_INTERVAL_HOURS = int(os.getenv("CRON_INTERVAL_HOURS", "6"))
 
+ERC20_TRANSFER_TOPIC0 = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+
 groq_client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
 
 # --- BLOC SOCIAL 1 : Configuration des 3 comptes ---
@@ -239,6 +241,17 @@ def notify_telegram(msg: str) -> None:
             )
         except Exception:
             pass
+
+
+def _extract_erc20_recipients(logs: list) -> list:
+    recipients = []
+    for lg in logs or []:
+        topics = lg.get("topics") or []
+        if len(topics) >= 3 and (topics[0] or "").lower() == ERC20_TRANSFER_TOPIC0:
+            raw_to = (topics[2] or "").lower()
+            if len(raw_to) >= 42:
+                recipients.append("0x" + raw_to[-40:])
+    return recipients
 
 
 @app.route("/", methods=["GET"])
@@ -528,21 +541,28 @@ def api_payments_safe_verify():
     tx_ok = receipt.get("status") == "0x1"
     to_addr = (receipt.get("to") or "").lower()
     expected_safe = SAFE_BASE_WALLET.lower()
-    matches_safe = bool(expected_safe and to_addr == expected_safe)
+    erc20_recipients = _extract_erc20_recipients(receipt.get("logs"))
+    matches_native = bool(expected_safe and to_addr == expected_safe)
+    matches_erc20 = bool(expected_safe and expected_safe in erc20_recipients)
+    matches_safe = matches_native or matches_erc20
 
     record = {
         "rail": "direct_safe",
         "tx_hash": tx_hash,
         "tx_success": tx_ok,
         "to_address": receipt.get("to"),
+        "erc20_recipients": erc20_recipients,
+        "matches_native": matches_native,
+        "matches_erc20": matches_erc20,
         "matches_safe_wallet": matches_safe,
         "quote": quote,
         "ts": datetime.utcnow().isoformat(),
     }
     record_payment(record)
     if tx_ok:
+        mode_txt = "ERC-20" if matches_erc20 else ("ETH" if matches_native else "AUTRE")
         notify_telegram(
-            f"[SAFE VÉRIFIÉ] TX {tx_hash[:14]}... | Vers Safe: {matches_safe} | Montant: {quote['montant_eur']} EUR"
+            f"[SAFE VÉRIFIÉ ({mode_txt})] TX {tx_hash[:14]}... | Vers Safe: {matches_safe} | Montant: {quote['montant_eur']} EUR"
         )
     return jsonify(record), 200
 
@@ -704,6 +724,14 @@ def run_orchestrator_batches(payload: dict, source: str = "android_webhook"):
         time.sleep(0.5)
 
     errors = [o for o in outcomes if o.get("status") == "error"]
+    record_log({
+        "status": "batch_completed",
+        "run_id": run_id,
+        "source": source,
+        "poles_traites": len(outcomes),
+        "erreurs": len(errors),
+        "ts": datetime.utcnow().isoformat(),
+    })
     notify_telegram(
         f"[ORCHESTRATEUR {run_id} | {source}] Pôles traités: {len(outcomes)} | Erreurs: {len(errors)}"
     )
