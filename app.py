@@ -9,13 +9,28 @@ app = Flask(__name__)
 
 SAFE_BASE_WALLET = os.getenv("SAFE_BASE_WALLET", "0x0671C78D4D9905c680888D480B2bba24FFe45f76")
 ALCHEMY_BASE_RPC = os.getenv("ALCHEMY_BASE_RPC", "")
-OWN_WEBHOOK_SECRET = os.getenv("OWN_WEBHOOK_SECRET", "")
 ORCHESTRATOR_API_KEY = os.getenv("ORCHESTRATOR_API_KEY", "")
+OWN_WEBHOOK_SECRET = os.getenv("OWN_WEBHOOK_SECRET", "")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_ADMIN_ID = os.getenv("TELEGRAM_ADMIN_ID", "")
 ORDERS_DB_PATH = os.getenv("ORDERS_DB_PATH", "/tmp/ecoautomone_orders.db")
 
 ERC20_TRANSFER_TOPIC0 = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+
+
+def _get_secret() -> str:
+    return (ORCHESTRATOR_API_KEY or OWN_WEBHOOK_SECRET or "").strip()
+
+
+def _extract_provided_secret() -> str:
+    auth_header = request.headers.get("Authorization", "")
+    bearer = auth_header.replace("Bearer ", "", 1).strip() if auth_header.startswith("Bearer ") else ""
+    return (
+        bearer
+        or request.headers.get("X-Webhook-Secret", "")
+        or request.args.get("secret", "")
+        or request.args.get("api_key", "")
+    ).strip()
 
 
 def get_db():
@@ -71,7 +86,12 @@ def index():
         "service": "ecoautomone-agency-ia-pro",
         "status": "online",
         "safe_wallet": SAFE_BASE_WALLET,
-        "endpoints": ["/health", "/api/payments/safe/verify", "/api/webhook/orchestrator", "/api/webhook/alchemy"],
+        "endpoints": [
+            "/health",
+            "/api/payments/safe/verify",
+            "/api/webhook/orchestrator",
+            "/api/webhook/alchemy",
+        ],
     }), 200
 
 
@@ -81,6 +101,7 @@ def health():
         "ok": True,
         "safe_wallet_ready": bool(SAFE_BASE_WALLET),
         "alchemy_rpc_ready": bool(ALCHEMY_BASE_RPC),
+        "orchestrator_key_ready": bool(_get_secret()),
         "telegram_ready": bool(TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_ID),
         "ts": datetime.utcnow().isoformat(),
     }), 200
@@ -132,11 +153,9 @@ def api_payments_safe_verify():
 
 @app.route("/api/webhook/orchestrator", methods=["POST"])
 def api_webhook_orchestrator():
-    auth_header = request.headers.get("Authorization", "")
-    token = auth_header.replace("Bearer ", "").strip() if auth_header.startswith("Bearer ") else ""
-    secret = (token or request.headers.get("X-Webhook-Secret") or request.args.get("secret") or "").strip()
-    expected = (ORCHESTRATOR_API_KEY or OWN_WEBHOOK_SECRET or "").strip()
-    if not expected or secret != expected:
+    expected = _get_secret()
+    provided = _extract_provided_secret()
+    if not expected or provided != expected:
         return jsonify({"ok": False, "error": "unauthorized"}), 401
 
     payload = request.get_json(silent=True) or {}
@@ -147,9 +166,9 @@ def api_webhook_orchestrator():
 
 @app.route("/api/webhook/alchemy", methods=["POST"])
 def api_webhook_alchemy():
-    secret = (request.args.get("secret") or request.headers.get("X-Webhook-Secret") or "").strip()
-    expected = (OWN_WEBHOOK_SECRET or ORCHESTRATOR_API_KEY or "").strip()
-    if not expected or secret != expected:
+    expected = _get_secret()
+    provided = _extract_provided_secret()
+    if not expected or provided != expected:
         return jsonify({"ok": False, "error": "unauthorized"}), 401
 
     payload = request.get_json(silent=True) or {}
