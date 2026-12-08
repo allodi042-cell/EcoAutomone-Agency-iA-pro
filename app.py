@@ -1305,5 +1305,68 @@ if HAS_APSCHEDULER:
     scheduler.start()
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":@app.route("/api/webhook/alchemy", methods=["POST"])
+def api_webhook_alchemy():
+    secret = (request.args.get("secret") or request.headers.get("X-Webhook-Secret") or "").strip()
+    expected = (os.getenv("OWN_WEBHOOK_SECRET") or os.getenv("ORCHESTRATOR_API_KEY") or "").strip()
+    if not expected or secret != expected:
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+
+    payload = request.get_json(silent=True) or {}
+    activities = (payload.get("event") or {}).get("activity") or []
+    safe_addr = (os.getenv("SAFE_BASE_WALLET") or SAFE_BASE_WALLET or "").lower()
+
+    matched = []
+    for act in activities:
+        to_addr = (act.get("toAddress") or "").lower()
+        tx_hash = (act.get("hash") or "").strip()
+        if tx_hash and safe_addr and to_addr == safe_addr:
+            matched.append({
+                "hash": tx_hash,
+                "asset": act.get("asset") or "TOKEN",
+                "value": act.get("value") or 0,
+                "from": act.get("fromAddress") or "",
+            })
+
+    if not matched:
+        return jsonify({"ok": True, "ignored": True, "reason": "no_matching_safe_transfer"}), 200
+
+    tx = matched[0]
+    tx_hash = tx["hash"]
+    tg_send = globals().get("notify_telegram") or globals().get("send_telegram_message")
+
+    try:
+        conn = get_db()
+        row = conn.execute(
+            "SELECT order_id, customer_email, offer_title, amount_eur FROM orders WHERE status = 'EN_ATTENTE_PAIEMENT' ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+    except Exception:
+        conn, row = None, None
+
+    if row and conn:
+        conn.execute(
+            "UPDATE orders SET status = 'PAYEE_ET_LIVREE', tx_hash = ?, updated_at = datetime('now') WHERE order_id = ?",
+            (tx_hash, row["order_id"]),
+        )
+        conn.commit()
+        if callable(tg_send):
+            tg_send(
+                f"[PAIEMENT REÇU EN DIRECT - ALCHEMY]\n"
+                f"Commande : {row['order_id']} ({row['offer_title']})\n"
+                f"Reçu : {tx['value']} {tx['asset']}\n"
+                f"Tx Hash : {tx_hash}\n"
+                f"Statut : PAYEE_ET_LIVREE"
+            )
+        return jsonify({"ok": True, "order_id": row["order_id"], "status": "PAYEE_ET_LIVREE", "tx": tx}), 200
+
+    if callable(tg_send):
+        tg_send(
+            f"[TRANSFERT SAFE DÉTECTÉ - ALCHEMY]\n"
+            f"Reçu : {tx['value']} {tx['asset']}\n"
+            f"De : {tx['from']}\n"
+            f"Tx Hash : {tx_hash}\n"
+            f"(Aucune commande EN_ATTENTE_PAIEMENT en cours)"
+        )
+    return jsonify({"ok": True, "status": "detected_no_pending_order", "tx": tx}), 200
+
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", 8080)))
