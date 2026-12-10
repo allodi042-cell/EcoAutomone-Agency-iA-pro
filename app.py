@@ -598,6 +598,78 @@ def api_webhook_alchemy():
       200,
   )
 
+import json
+import os
+from flask import Flask, jsonify, request
+
+# 1. HAUT : variables et client
+app = Flask(__name__)
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip()
+SAFE_BASE_WALLET = os.getenv("SAFE_BASE_WALLET", "").strip()
+
+
+# 2. MILIEU : fonctions et routes (TOUJOURS AVANT if __name__ == "__main__":)
+def build_cashflow_rapide_prompts(need: str, promo_info: dict, safe_wallet: str):
+  system_prompt = (
+      "Tu es le moteur d'exécution autonome CASHFLOW_RAPIDE d'EcoAutomone"
+      " Agency IA. Réponds UNIQUEMENT en JSON valide avec les clés :"
+      " 'offre', 'message_telegram', 'plan_action'."
+  )
+  user_prompt = (
+      f"Mission CASHFLOW_RAPIDE : {need}\n"
+      f"Promo : {json.dumps(promo_info, ensure_ascii=False)}\n"
+      f"Coffre Safe : {safe_wallet}"
+  )
+  return system_prompt, user_prompt
+
+
+def run_cashflow_rapide_ai(
+    groq_client, need: str, promo_info: dict, safe_wallet: str
+):
+  system_prompt, user_prompt = build_cashflow_rapide_prompts(
+      need, promo_info, safe_wallet
+  )
+  if not groq_client:
+    return {
+        "ok": False,
+        "provider": "groq",
+        "model": GROQ_MODEL,
+        "error": "GROQ_API_KEY non configurée",
+    }
+  try:
+    res = groq_client.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        response_format={"type": "json_object"},
+        temperature=0.25,
+    )
+    parsed = json.loads(res.choices[0].message.content or "{}")
+    return {
+        "ok": True,
+        "provider": "groq",
+        "model": GROQ_MODEL,
+        "offre": parsed.get("offre", {}),
+        "message_telegram": parsed.get("message_telegram", ""),
+        "plan_action": parsed.get("plan_action", []),
+    }
+  except Exception as exc:
+    return {
+        "ok": False,
+        "provider": "groq",
+        "model": GROQ_MODEL,
+        "error": str(exc),
+    }
+
+
+# Ici restent tes autres routes existantes (/health, /api/orders, /api/webhook/alchemy, /api/webhook/orchestrator...)
+
+
+# 3. TOUT EN BAS : porte du serveur
+if __name__ == "__main__":
+  app.run(host="0.0.0.0", port=int(os.getenv("PORT", 8080)))
 
 if __name__ == "__main__":
   port = int(os.getenv("PORT", "5000"))
