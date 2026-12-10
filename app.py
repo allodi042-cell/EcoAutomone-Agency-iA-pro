@@ -528,6 +528,200 @@ def orchestrator_logs():
     return jsonify({"ok": False, "error": "unauthorized"}), 401
   return jsonify({"ok": True, "logs": _orch_logs[-20:]}), 200
 
+# ==========================================
+# EXTENSION : 40 AGENTS (3 POLES), SCAN WEB/API & AUDIO+SEO
+# ==========================================
+POLE_AGENTS_REGISTRY = {
+    "CASHFLOW_RAPIDE": [
+        "01_radar_tendances_express",
+        "02_offreur_flash_micro_sites",
+        "03_chasseur_niches_marges",
+        "04_moteur_rotation_strategie",
+        "05_relance_conversion_1clic",
+        "06_flash_promo_marge",
+        "07_script_vente_express",
+        "08_tunnel_paiement_rapide",
+        "09_test_angle_marketing",
+        "10_pack_visuel_express",
+        "11_offre_decouverte_base",
+        "12_upsell_immediat",
+        "13_suivi_commandes_safe",
+        "14_alerte_opportunite_flash",
+        "15_optimisation_rotation",
+        "16_bilan_cashflow_rapide",
+    ],
+    "ECOSYSTEM_B2B": [
+        "17_architecture_b2b_sites_pro",
+        "18_specialiste_btp_immo",
+        "19_studio_audio_video_court",
+        "20_grandes_marques_cobranding",
+        "21_createur_jeux_experiences_3d",
+        "22_createur_formations_ia",
+        "23_moteur_abonnements_recurrents",
+        "24_upsell_arbitral_b2b",
+        "25_cadrage_devis_pro",
+        "26_audit_tunnel_acquisition",
+        "27_integration_api_partenaires",
+        "28_automatisation_reporting_client",
+        "29_securite_acces_comptes",
+        "30_retention_comptes_cles",
+        "31_synthese_ecosysteme_b2b",
+    ],
+    "ECOMMERCE_AUTO": [
+        "32_chasseur_niches_marge_40plus",
+        "33_drops_cobranding_auto",
+        "34_apercu_3d_produit",
+        "35_promos_controlees_marge",
+        "36_relances_paniers_clients",
+        "37_formations_ecommerce_ia",
+        "38_fiche_produit_seo",
+        "39_controle_stock_fournisseurs",
+        "40_pilotage_rentabilite_auto",
+    ],
+}
+
+WEB_SEARCH_API_URL = os.getenv("WEB_SEARCH_API_URL", "").strip()
+WEB_SEARCH_API_KEY = os.getenv("WEB_SEARCH_API_KEY", "").strip()
+WEB_SEARCH_CX = os.getenv("WEB_SEARCH_CX", "").strip()
+
+
+def scan_web_and_apis(query: str, target_url: str = "", max_results: int = 5):
+  """Scan sécurisé via API de recherche externe (ex. Google Search) et/ou URL cible."""
+  results = {
+      "query": query,
+      "target_url": target_url,
+      "api_results": [],
+      "page_preview": None,
+      "status": "ready",
+  }
+
+  if WEB_SEARCH_API_URL and WEB_SEARCH_API_KEY and query:
+    try:
+      params = {"q": query, "key": WEB_SEARCH_API_KEY, "num": max_results}
+      if WEB_SEARCH_CX:
+        params["cx"] = WEB_SEARCH_CX
+      resp = requests.get(WEB_SEARCH_API_URL, params=params, timeout=10)
+      if resp.status_code == 200:
+        data = resp.json()
+        items = data.get("items") or data.get("results") or []
+        for item in items[:max_results]:
+          results["api_results"].append({
+              "title": item.get("title", ""),
+              "link": item.get("link") or item.get("url", ""),
+              "snippet": item.get("snippet") or item.get("description", ""),
+          })
+      else:
+        results["api_error"] = f"HTTP {resp.status_code}"
+    except Exception as exc:
+      results["api_error"] = str(exc)
+  else:
+    results["api_note"] = (
+        "API recherche externe non configurée (WEB_SEARCH_API_URL /"
+        " WEB_SEARCH_API_KEY)"
+    )
+
+  if target_url and (
+      target_url.startswith("https://") or target_url.startswith("http://")
+  ):
+    try:
+      r_page = requests.get(
+          target_url,
+          headers={"User-Agent": "EcoAutomoneBot/1.0"},
+          timeout=8,
+      )
+      text_clean = " ".join(r_page.text.split())
+      results["page_preview"] = {
+          "http_status": r_page.status_code,
+          "excerpt": text_clean[:600],
+      }
+    except Exception as exc:
+      results["page_error"] = str(exc)
+
+  return results
+
+
+def build_audio_seo_package(pole: str, need: str, scan_data: dict):
+  """Génère un pack Audio (script court) + SEO structuré sans toucher aux autres pôles."""
+  clean_need = need.strip()
+  keywords = [
+      w.strip(".,!?()[]{}\"'").lower()
+      for w in clean_need.split()
+      if len(w.strip(".,!?()[]{}\"'")) >= 4
+  ][:6]
+  main_kw = keywords[0] if keywords else pole.lower().replace("_", " ")
+
+  seo_block = {
+      "pole": pole,
+      "mot_cle_principal": main_kw,
+      "mots_cles_secondaires": keywords[1:5],
+      "meta_title": f"{clean_need[:48]} | EcoAutomone Agency IA",
+      "meta_description": (
+          f"Solution {pole.replace('_', ' ').lower()} avec EcoAutomone Agency"
+          f" IA : {clean_need[:115]}."
+      ),
+      "h1": clean_need[:80],
+      "h2_suggeres": [
+          f"Comment déployer {main_kw} rapidement",
+          "Garanties, rentabilité et paiement sécurisé",
+          "Prochaines étapes immédiates",
+      ],
+      "sources_scan_count": len(scan_data.get("api_results") or []),
+  }
+
+  audio_script = (
+      f"[HOOK - 5s] Tu veux activer {main_kw} sans perdre de temps ? "
+      f"[CORPS - 20s] Avec EcoAutomone Agency IA sur le pôle {pole}, on va"
+      f" droit à l'essentiel : {clean_need}. "
+      f"[CTA - 5s] Passe à l'action maintenant et valide ton accès"
+      " directement."
+  )
+
+  return {
+      "seo": seo_block,
+      "audio_script": audio_script,
+  }
+
+
+@app.route("/api/agency/suite", methods=["POST"])
+def api_agency_suite():
+  if not verify_secret(request):
+    return jsonify({"ok": False, "error": "unauthorized"}), 401
+
+  data = request.get_json(silent=True) or {}
+  pole = (data.get("pole") or "CASHFLOW_RAPIDE").strip()
+  if pole not in POLE_CONFIG:
+    pole = "CASHFLOW_RAPIDE"
+
+  need = (data.get("need") or "Offre express EcoAutomone Agency IA").strip()
+  query = (data.get("query") or need).strip()
+  target_url = (data.get("target_url") or "").strip()
+
+  scan_data = scan_web_and_apis(query=query, target_url=target_url)
+  audio_seo = build_audio_seo_package(pole=pole, need=need, scan_data=scan_data)
+  pole_exec = run_isolated_pole(
+      pole,
+      {
+          **data,
+          "pole": pole,
+          "need": (
+              f"{need} | Contexte SEO/Scan : {audio_seo['seo']['meta_title']}"
+          ),
+      },
+  )
+
+  return jsonify({
+      "ok": True,
+      "agency": "EcoAutomone Agency IA",
+      "pole": pole,
+      "pole_agents_count": len(POLE_AGENTS_REGISTRY.get(pole, [])),
+      "total_agents_registry": sum(
+          len(v) for v in POLE_AGENTS_REGISTRY.values()
+      ),
+      "agents_in_pole": POLE_AGENTS_REGISTRY.get(pole, []),
+      "web_scan": scan_data,
+      "audio_seo": audio_seo,
+      "orchestrator_result": pole_exec,
+  }), 200
 
 # ==========================================
 # 5. PORTE DE DEMARRAGE DU SERVEUR
