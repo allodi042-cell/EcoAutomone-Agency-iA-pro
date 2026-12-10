@@ -147,7 +147,7 @@ def run_llm_task(system_prompt: str, user_prompt: str, provider: str = "auto") -
             "Content-Type": "application/json",
         },
         json={
-            "model": "llama-3.3-70b-versatile",
+            "model": "openai/gpt-oss-20b",
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
